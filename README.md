@@ -39,23 +39,24 @@ Hybrid **Rust Core (`rayon` + `num-complex` + `jni`) + Android Jetpack Compose (
 └── gradle/libs.versions.toml
 ```
 
-## GitHub Actions Deployment Guide (Zero Local Setup)
+## GitHub Actions Release Pipeline (APK + AAB)
 
-1. **Create a GitHub repository** (public or private) and push all project files to the `main` branch:
+1. **Push all project files to GitHub** on the `main` branch:
    ```bash
    git init
    git add .
-   git commit -m "Initial QuantumCore Rust JNI + Compose build"
+   git commit -m "Initial QuantumCore Rust JNI + Compose release pipeline"
    git branch -M main
    git remote add origin https://github.com/<your-username>/quantumcore-android.git
    git push -u origin main
    ```
-2. **Trigger or monitor the build**:
-   - Open your repository on GitHub and click the **Actions** tab.
-   - Select **Build QuantumCore Android APK (Rust NDK + Compose)**.
-   - The workflow runs automatically on every push to `main`, or click **Run workflow** (`workflow_dispatch`) to trigger manually.
-3. **Download & install the `.apk` on your Android phone**:
-   - Once the workflow completes with a green checkmark, open the completed run.
-   - Scroll down to **Artifacts** and download **QuantumCore-Android-APK**.
-   - Unzip the downloaded archive to extract `app-debug.apk` (bundled with `libquantum_core.so` for `arm64-v8a`, `armeabi-v7a`, and `x86_64`).
-   - Transfer `app-debug.apk` to your Android phone (or download directly on mobile) and tap to install.
+2. **Optional — Use your own Play Store signing keystore**:
+   - In GitHub Repository **Settings → Secrets and variables → Actions**, you may optionally add:
+     - `RELEASE_KEYSTORE_BASE64` (base64-encoded JKS with key alias `upload`)
+     - `RELEASE_STORE_PASSWORD`
+     - `RELEASE_KEY_PASSWORD`
+   - If not configured, the workflow automatically generates a valid 2048-bit RSA release upload keystore so builds succeed immediately with zero setup.
+3. **Run & download Release APK + AAB**:
+   - Open the **Actions** tab → **QuantumCore Release Build (APK + AAB)** (runs automatically on `push`, tag `v*`, or via **Run workflow**).
+   - Download **QuantumCore-Release-APK** (for direct phone installation), **QuantumCore-Release-AAB** (for Google Play Console), or **QuantumCore-Release-APK-and-AAB** (both + `SHA256SUMS.txt`).
+   - Pushing a tag like `v1.0.0` (or enabling **Publish Release APK & AAB to GitHub Releases** in manual dispatch) also creates a GitHub Release with both files attached.

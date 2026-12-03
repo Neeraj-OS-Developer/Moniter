@@ -1,103 +1,285 @@
-name: Build QuantumCore Android APK (Rust NDK + Compose)
+name: QuantumCore Release Build (APK + AAB)
 
 on:
   push:
     branches: [ main, master ]
+    tags: [ 'v*' ]
   pull_request:
     branches: [ main, master ]
   workflow_dispatch:
+    inputs:
+      build_abis:
+        description: "Target Native Rust ABIs"
+        required: false
+        default: "all"
+        type: choice
+        options:
+          - all
+          - arm64-v8a
+      create_github_release:
+        description: "Publish Release APK & AAB to GitHub Releases"
+        required: false
+        default: false
+        type: boolean
+      release_tag:
+        description: "Custom release tag (used if Publish to GitHub Releases is enabled)"
+        required: false
+        default: "v1.0.0"
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   NDK_VERSION: "27.2.12479018"
   MIN_ANDROID_API: "24"
+  BUILD_TOOLS_VERSION: "36.0.0"
+  GRADLE_VERSION: "9.3.1"
 
 jobs:
-  build-apk:
-    name: Compile Rust Native Engine & Android APK
+  build-release-apk-and-aab:
+    name: Build Signed Release APK & AAB (Rust NDK + Compose)
     runs-on: ubuntu-latest
+    timeout-minutes: 45
 
     steps:
-      - name: Checkout repository
+      - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21"
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Install Android NDK & Build Tools
+      - name: Install Android NDK, Platform 36.1 & Build Tools
+        shell: bash
         run: |
-          yes | sdkmanager --licenses || true
-          sdkmanager "ndk;${NDK_VERSION}" "platforms;android-36" "build-tools;36.0.0"
-          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT}}"
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "$GITHUB_ENV"
 
-      - name: Install Rust toolchain & Android targets
+          # Accept all Android SDK licenses non-interactively
+          set +o pipefail
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          set -o pipefail
+
+          # Install NDK, Build Tools, Platform Tools, and API 36 / 36.1
+          sdkmanager --install \
+            "platform-tools" \
+            "build-tools;${BUILD_TOOLS_VERSION}" \
+            "ndk;${NDK_VERSION}" \
+            "platforms;android-36"
+
+          # Install Android 36.1 minor API platform if available in channel
+          sdkmanager --install "platforms;android-36.1" || echo "android-36.1 fallback to android-36"
+
+          echo "ANDROID_NDK_HOME=${SDK_ROOT}/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=${SDK_ROOT}/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+          echo "${SDK_ROOT}/build-tools/${BUILD_TOOLS_VERSION}" >> "$GITHUB_PATH"
+
+      - name: Install Rust Stable Toolchain & Android Targets
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
 
-      - name: Cache Cargo registry and target
+      - name: Cache Rust Cargo Registry & Build Target
         uses: actions/cache@v4
         with:
           path: |
-            ~/.cargo/bin/
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             rust_core/target/
-          key: ${{ runner.os }}-cargo-${{ hashFiles('rust_core/Cargo.toml') }}
+          key: ${{ runner.os }}-rust-ndk-${{ hashFiles('rust_core/Cargo.toml', 'rust_core/src/**/*.rs') }}
+          restore-keys: |
+            ${{ runner.os }}-rust-ndk-
 
-      - name: Install cargo-ndk
+      - name: Install Prebuilt cargo-ndk
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+
+      - name: Compile Rust QuantumCore Native Libraries (.so)
+        working-directory: rust_core
+        shell: bash
         run: |
-          if ! command -v cargo-ndk >/dev/null 2>&1; then
-            cargo install cargo-ndk --locked
+          set -euo pipefail
+          mkdir -p ../app/src/main/jniLibs
+
+          BUILD_ABIS="${{ inputs.build_abis || 'all' }}"
+          if [ "${BUILD_ABIS}" = "arm64-v8a" ]; then
+            echo "Building Rust native core for arm64-v8a only..."
+            cargo ndk \
+              -t arm64-v8a \
+              -p "${MIN_ANDROID_API}" \
+              -o ../app/src/main/jniLibs \
+              build --release
+          else
+            echo "Building Rust native core for arm64-v8a, armeabi-v7a, and x86_64..."
+            cargo ndk \
+              -t arm64-v8a \
+              -t armeabi-v7a \
+              -t x86_64 \
+              -p "${MIN_ANDROID_API}" \
+              -o ../app/src/main/jniLibs \
+              build --release
           fi
 
-      - name: Build Rust QuantumCore JNI shared libraries (.so)
-        working-directory: rust_core
-        run: |
-          mkdir -p ../app/src/main/jniLibs
-          cargo ndk \
-            -t arm64-v8a \
-            -t armeabi-v7a \
-            -t x86_64 \
-            -p "${MIN_ANDROID_API}" \
-            -o ../app/src/main/jniLibs \
-            build --release
-          ls -la ../app/src/main/jniLibs/*
+          echo "Compiled native libraries:"
+          find ../app/src/main/jniLibs -name "*.so" -exec ls -lh {} +
 
-      - name: Ensure debug keystore exists for signingConfig
+          # Fail early if arm64-v8a .so was not produced
+          test -s ../app/src/main/jniLibs/arm64-v8a/libquantum_core.so
+
+      - name: Configure Release Signing Keystore (Secrets or Auto-Generated)
+        shell: bash
+        env:
+          SECRET_KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          SECRET_STORE_PASS: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          SECRET_KEY_PASS: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
-          if [ ! -f debug.keystore ]; then
-            keytool -genkey -v \
-              -keystore debug.keystore \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
+          set -euo pipefail
+          KEYSTORE_FILE="${GITHUB_WORKSPACE}/my-upload-key.jks"
+
+          if [ -n "${SECRET_KEYSTORE_B64}" ] && [ -n "${SECRET_STORE_PASS}" ] && [ -n "${SECRET_KEY_PASS}" ]; then
+            echo "Using production release keystore from GitHub Secrets."
+            echo "${SECRET_KEYSTORE_B64}" | base64 --decode > "${KEYSTORE_FILE}"
+            echo "KEYSTORE_PATH=${KEYSTORE_FILE}" >> "$GITHUB_ENV"
+            echo "STORE_PASSWORD=${SECRET_STORE_PASS}" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=${SECRET_KEY_PASS}" >> "$GITHUB_ENV"
+            echo "SIGNING_MODE=Production Secret Keystore" >> "$GITHUB_ENV"
+          else
+            echo "No release keystore secrets configured; generating CI release upload keystore (alias: upload)..."
+            AUTO_PASS="QuantumCoreCI2026!"
+            rm -f "${KEYSTORE_FILE}"
+            keytool -genkeypair -v -noprompt \
+              -keystore "${KEYSTORE_FILE}" \
+              -storetype JKS \
+              -storepass "${AUTO_PASS}" \
+              -alias upload \
+              -keypass "${AUTO_PASS}" \
               -keyalg RSA \
               -keysize 2048 \
               -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
+              -dname "CN=QuantumCore Release,OU=Engineering,O=QuantumCore,L=Cloud,S=CI,C=US"
+            echo "KEYSTORE_PATH=${KEYSTORE_FILE}" >> "$GITHUB_ENV"
+            echo "STORE_PASSWORD=${AUTO_PASS}" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=${AUTO_PASS}" >> "$GITHUB_ENV"
+            echo "SIGNING_MODE=CI Auto-Generated Upload Keystore" >> "$GITHUB_ENV"
           fi
 
-      - name: Set up Gradle
+      - name: Set up Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: 8.13
+          gradle-version: ${{ env.GRADLE_VERSION }}
+          cache-read-only: false
 
-      - name: Build Debug APK
-        run: gradle :app:assembleDebug --stacktrace
+      - name: Build Signed Release APK & Release AAB
+        shell: bash
+        run: |
+          set -euo pipefail
+          gradle :app:assembleRelease :app:bundleRelease \
+            --stacktrace \
+            --no-daemon
 
-      - name: Verify APK output
-        run: ls -lh app/build/outputs/apk/debug/*.apk
+      - name: Verify Signatures, Package Release Outputs & Generate Checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release-dist
 
-      - name: Upload QuantumCore Debug APK Artifact
+          APK_SRC=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          AAB_SRC=$(find app/build/outputs/bundle/release -name "*.aab" | head -n 1)
+
+          if [ -z "${APK_SRC}" ] || [ ! -f "${APK_SRC}" ]; then
+            echo "ERROR: Release APK not found!"
+            exit 1
+          fi
+          if [ -z "${AAB_SRC}" ] || [ ! -f "${AAB_SRC}" ]; then
+            echo "ERROR: Release AAB not found!"
+            exit 1
+          fi
+
+          VERSION_NAME=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/' || echo "1.0")
+          SHORT_SHA="${GITHUB_SHA::7}"
+          OUT_APK="release-dist/QuantumCore-v${VERSION_NAME}-${SHORT_SHA}-release.apk"
+          OUT_AAB="release-dist/QuantumCore-v${VERSION_NAME}-${SHORT_SHA}-release.aab"
+
+          cp "${APK_SRC}" "${OUT_APK}"
+          cp "${AAB_SRC}" "${OUT_AAB}"
+
+          echo "Verifying APK v2/v3 signature with apksigner..."
+          apksigner verify --verbose --print-certs "${OUT_APK}"
+
+          echo "Verifying AAB signature with jarsigner..."
+          jarsigner -verify "${OUT_AAB}"
+
+          (cd release-dist && sha256sum *.apk *.aab > SHA256SUMS.txt)
+          cat release-dist/SHA256SUMS.txt
+
+          APK_SIZE=$(du -h "${OUT_APK}" | cut -f1)
+          AAB_SIZE=$(du -h "${OUT_AAB}" | cut -f1)
+          APK_SHA=$(sha256sum "${OUT_APK}" | awk '{print $1}')
+          AAB_SHA=$(sha256sum "${OUT_AAB}" | awk '{print $1}')
+
+          {
+            echo "## QuantumCore Release Build Summary"
+            echo ""
+            echo "| Artifact | File | Size | SHA-256 |"
+            echo "|---|---|---|---|"
+            echo "| **Release APK** | \`$(basename "${OUT_APK}")\` | ${APK_SIZE} | \`${APK_SHA}\` |"
+            echo "| **Release AAB** | \`$(basename "${OUT_AAB}")\` | ${AAB_SIZE} | \`${AAB_SHA}\` |"
+            echo ""
+            echo "- **Signing Mode:** ${SIGNING_MODE}"
+            echo "- **Native Rust ABIs:** \`${{ inputs.build_abis || 'all' }}\`"
+            echo "- **Gradle:** \`${GRADLE_VERSION}\` | **NDK:** \`${NDK_VERSION}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: QuantumCore-Android-APK
-          path: app/build/outputs/apk/debug/*.apk
+          name: QuantumCore-Release-APK
+          path: |
+            release-dist/*-release.apk
+            release-dist/SHA256SUMS.txt
           retention-days: 30
+          if-no-files-found: error
+
+      - name: Upload Release AAB Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: QuantumCore-Release-AAB
+          path: |
+            release-dist/*-release.aab
+            release-dist/SHA256SUMS.txt
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Upload Combined Release Bundle (APK + AAB)
+        uses: actions/upload-artifact@v4
+        with:
+          name: QuantumCore-Release-APK-and-AAB
+          path: release-dist/*
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Publish GitHub Release (on Tag Push or Manual Toggle)
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.create_github_release == true
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag }}
+          name: QuantumCore ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag }}
+          generate_release_notes: true
+          files: |
+            release-dist/*-release.apk
+            release-dist/*-release.aab
+            release-dist/SHA256SUMS.txt

@@ -19,8 +19,10 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -49,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.QuantumDashboardViewModel
 import com.example.ui.screens.AppLauncherScreen
+import com.example.ui.screens.AppSandboxScreen
 import com.example.ui.screens.QuantumEngineScreen
 import com.example.ui.theme.QuantumCoreTheme
 import com.example.ui.theme.VoidObsidian
@@ -113,7 +116,8 @@ private fun QuantumCoreApp(viewModel: QuantumDashboardViewModel) {
     val cs = MaterialTheme.colorScheme
     val tabLabels = listOf(
         stringResource(R.string.tab_quantum_engine),
-        stringResource(R.string.tab_apk_launcher)
+        stringResource(R.string.tab_apk_launcher),
+        stringResource(R.string.tab_app_sandbox)
     )
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -139,7 +143,8 @@ private fun QuantumCoreApp(viewModel: QuantumDashboardViewModel) {
                                     Icon(
                                         imageVector = when (index) {
                                             0 -> if (selected) Icons.Filled.Memory else Icons.Outlined.Memory
-                                            else -> if (selected) Icons.Filled.Apps else Icons.Outlined.Apps
+                                            1 -> if (selected) Icons.Filled.Apps else Icons.Outlined.Apps
+                                            else -> if (selected) Icons.Filled.Security else Icons.Outlined.Security
                                         },
                                         contentDescription = label
                                     )
@@ -152,7 +157,13 @@ private fun QuantumCoreApp(viewModel: QuantumDashboardViewModel) {
                                     unselectedIconColor = cs.onSurfaceVariant,
                                     unselectedTextColor = cs.onSurfaceVariant
                                 ),
-                                modifier = Modifier.testTag(if (index == 0) "nav_tab_quantum" else "nav_tab_launcher")
+                                modifier = Modifier.testTag(
+                                    when (index) {
+                                        0 -> "nav_tab_quantum"
+                                        1 -> "nav_tab_launcher"
+                                        else -> "nav_tab_sandbox"
+                                    }
+                                )
                             )
                         }
                     }
@@ -178,7 +189,8 @@ private fun QuantumCoreApp(viewModel: QuantumDashboardViewModel) {
                                     Icon(
                                         imageVector = when (index) {
                                             0 -> if (selected) Icons.Filled.Memory else Icons.Outlined.Memory
-                                            else -> if (selected) Icons.Filled.Apps else Icons.Outlined.Apps
+                                            1 -> if (selected) Icons.Filled.Apps else Icons.Outlined.Apps
+                                            else -> if (selected) Icons.Filled.Security else Icons.Outlined.Security
                                         },
                                         contentDescription = label
                                     )
@@ -191,15 +203,21 @@ private fun QuantumCoreApp(viewModel: QuantumDashboardViewModel) {
                                     unselectedIconColor = cs.onSurfaceVariant,
                                     unselectedTextColor = cs.onSurfaceVariant
                                 ),
-                                modifier = Modifier.testTag(if (index == 0) "nav_rail_quantum" else "nav_rail_launcher")
+                                modifier = Modifier.testTag(
+                                    when (index) {
+                                        0 -> "nav_rail_quantum"
+                                        1 -> "nav_rail_launcher"
+                                        else -> "nav_rail_sandbox"
+                                    }
+                                )
                             )
                         }
                     }
                 }
 
                 Box(modifier = Modifier.weight(1f)) {
-                    if (selectedTab == 0) {
-                        QuantumEngineScreen(
+                    when (selectedTab) {
+                        0 -> QuantumEngineScreen(
                             uiState = uiState,
                             onSelectStateCount = viewModel::setStateCount,
                             onToggleGate = viewModel::toggleGate,
@@ -207,8 +225,8 @@ private fun QuantumCoreApp(viewModel: QuantumDashboardViewModel) {
                             onRunQuantumEngine = viewModel::runQuantumStressEngine,
                             onCancelQuantumEngine = viewModel::cancelQuantumStressEngine
                         )
-                    } else {
-                        AppLauncherScreen(
+
+                        1 -> AppLauncherScreen(
                             uiState = uiState,
                             onPickExternalApk = {
                                 apkPickerLauncher.launch(
@@ -249,6 +267,26 @@ private fun QuantumCoreApp(viewModel: QuantumDashboardViewModel) {
                             onDismissUnknownSourcesPrompt = {
                                 viewModel.setNeedsUnknownSourcesPrompt(false)
                             }
+                        )
+
+                        else -> AppSandboxScreen(
+                            uiState = uiState,
+                            onSearchQueryChange = viewModel::updateSandboxSearchQuery,
+                            onFilterModeChange = viewModel::setSandboxFilterMode,
+                            onApplyPreset = viewModel::applySandboxPreset,
+                            onUpdateRule = viewModel::updateSandboxRule,
+                            onResetAllPolicies = viewModel::resetAllSandboxPolicies,
+                            onRefreshPackages = viewModel::refreshInstalledApps,
+                            onOpenSystemAppSettings = { pkg ->
+                                runCatching {
+                                    context.startActivity(
+                                        viewModel.appSandboxManager.createAppDetailsSettingsIntent(pkg)
+                                    )
+                                }.onFailure {
+                                    viewModel.showStatusMessage("Unable to open settings for $pkg")
+                                }
+                            },
+                            onLaunchProfiled = viewModel::launchAndBenchmarkApp
                         )
                     }
                 }

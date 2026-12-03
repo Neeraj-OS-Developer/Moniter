@@ -112,7 +112,9 @@ data class InstalledAppInfo(
     val packageName: String,
     val versionName: String,
     val isSystemApp: Boolean,
-    val icon: Drawable?
+    val icon: Drawable?,
+    val uid: Int = 0,
+    val targetSdk: Int = 0
 )
 
 data class LaunchBenchmarkRecord(

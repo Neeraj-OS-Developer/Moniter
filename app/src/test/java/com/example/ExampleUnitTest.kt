@@ -54,4 +54,25 @@ class ExampleUnitTest {
     assertEquals(1.0, result.meanProbabilityNorm, 1e-4)
     assertEquals(0.0, result.entanglementFidelity, 1e-6)
   }
+
+  @Test
+  fun sandboxPolicy_bitmaskRoundTripAndPresets() {
+    val strict = com.example.sandbox.SandboxRestrictionPolicy.forPreset(
+      com.example.sandbox.SandboxPreset.STRICT
+    )
+    assertEquals(com.example.sandbox.SandboxPreset.STRICT, strict.resolvedPreset)
+    assertEquals(100, strict.isolationScorePercent)
+    assertEquals(
+      strict,
+      com.example.sandbox.SandboxRestrictionPolicy.decodeFromBitmask(strict.encodeToBitmask())
+    )
+
+    val custom = strict.copy(sensorsBlocked = false)
+    assertEquals(com.example.sandbox.SandboxPreset.CUSTOM, custom.resolvedPreset)
+    assertEquals(80, custom.isolationScorePercent)
+    assertEquals(
+      custom,
+      com.example.sandbox.SandboxRestrictionPolicy.decodeFromBitmask(custom.encodeToBitmask())
+    )
+  }
 }

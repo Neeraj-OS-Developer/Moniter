@@ -14,6 +14,11 @@ import com.example.engine.QuantumNativeBridge
 import com.example.engine.QuantumPhysicsEngine
 import com.example.engine.QuantumStatePreset
 import com.example.launcher.AppSandboxManager
+import com.example.sandbox.SandboxEnvironmentStatus
+import com.example.sandbox.SandboxFilterMode
+import com.example.sandbox.SandboxPolicyStore
+import com.example.sandbox.SandboxPreset
+import com.example.sandbox.SandboxRestrictionPolicy
 import com.example.telemetry.HardwareTelemetryReader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -48,16 +53,23 @@ data class QuantumDashboardUiState(
     val stagedExternalApk: ExternalApkInfo? = null,
     val isStagingApk: Boolean = false,
     val needsUnknownSourcesPrompt: Boolean = false,
-    val statusToastMessage: String? = null
+    val statusToastMessage: String? = null,
+    val sandboxPolicies: Map<String, SandboxRestrictionPolicy> = emptyMap(),
+    val sandboxSearchQuery: String = "",
+    val sandboxFilterMode: SandboxFilterMode = SandboxFilterMode.ALL,
+    val sandboxEnvironment: SandboxEnvironmentStatus = SandboxEnvironmentStatus()
 )
 
 class QuantumDashboardViewModel(application: Application) : AndroidViewModel(application) {
 
     private val telemetryReader = HardwareTelemetryReader(application.applicationContext)
     private val quantumEngine = QuantumPhysicsEngine()
+    private val sandboxPolicyStore = SandboxPolicyStore(application.applicationContext)
     val appSandboxManager = AppSandboxManager(application.applicationContext, telemetryReader)
 
-    private val _uiState = MutableStateFlow(QuantumDashboardUiState())
+    private val _uiState = MutableStateFlow(
+        QuantumDashboardUiState(sandboxEnvironment = sandboxPolicyStore.inspectEnvironmentStatus())
+    )
     val uiState: StateFlow<QuantumDashboardUiState> = _uiState.asStateFlow()
 
     private data class FrameSample(
@@ -73,7 +85,16 @@ class QuantumDashboardViewModel(application: Application) : AndroidViewModel(app
 
     init {
         startHardwareTelemetryLoop()
+        observeSandboxPolicies()
         refreshInstalledApps()
+    }
+
+    private fun observeSandboxPolicies() {
+        viewModelScope.launch {
+            sandboxPolicyStore.policiesFlow.collect { policies ->
+                _uiState.update { it.copy(sandboxPolicies = policies) }
+            }
+        }
     }
 
     fun onChoreographerFrame(frameTimeNanos: Long) {
@@ -272,5 +293,38 @@ class QuantumDashboardViewModel(application: Application) : AndroidViewModel(app
 
     fun consumeStatusMessage() {
         _uiState.update { it.copy(statusToastMessage = null) }
+    }
+
+    fun updateSandboxSearchQuery(query: String) {
+        _uiState.update { it.copy(sandboxSearchQuery = query) }
+    }
+
+    fun setSandboxFilterMode(mode: SandboxFilterMode) {
+        _uiState.update { it.copy(sandboxFilterMode = mode) }
+    }
+
+    fun applySandboxPreset(packageName: String, preset: SandboxPreset) {
+        val policy = SandboxRestrictionPolicy.forPreset(preset)
+        viewModelScope.launch {
+            sandboxPolicyStore.setPackagePolicy(packageName, policy)
+        }
+    }
+
+    fun updateSandboxRule(
+        packageName: String,
+        transform: (SandboxRestrictionPolicy) -> SandboxRestrictionPolicy
+    ) {
+        val current = _uiState.value.sandboxPolicies[packageName] ?: SandboxRestrictionPolicy.UNRESTRICTED_POLICY
+        val updated = transform(current)
+        viewModelScope.launch {
+            sandboxPolicyStore.setPackagePolicy(packageName, updated)
+        }
+    }
+
+    fun resetAllSandboxPolicies() {
+        viewModelScope.launch {
+            sandboxPolicyStore.resetAllPolicies()
+            _uiState.update { it.copy(statusToastMessage = "All sandbox restriction profiles reset") }
+        }
     }
 }

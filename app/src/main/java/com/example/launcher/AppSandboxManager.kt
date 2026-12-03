@@ -57,7 +57,8 @@ class AppSandboxManager(
                 }
             }.getOrNull()
 
-            val flags = pkgInfo?.applicationInfo?.flags ?: 0
+            val appInfo = pkgInfo?.applicationInfo
+            val flags = appInfo?.flags ?: 0
             val isSystem = (flags and ApplicationInfo.FLAG_SYSTEM) != 0
             val version = pkgInfo?.versionName ?: "1.0"
 
@@ -67,7 +68,9 @@ class AppSandboxManager(
                     packageName = pkg,
                     versionName = version,
                     isSystemApp = isSystem,
-                    icon = icon
+                    icon = icon,
+                    uid = appInfo?.uid ?: 0,
+                    targetSdk = appInfo?.targetSdkVersion ?: 0
                 )
             )
         }
@@ -222,6 +225,13 @@ class AppSandboxManager(
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
+    }
+
+    fun createAppDetailsSettingsIntent(packageName: String): Intent {
+        return Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.parse("package:$packageName")
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 
     private fun queryDisplayName(uri: Uri): String? = runCatching {

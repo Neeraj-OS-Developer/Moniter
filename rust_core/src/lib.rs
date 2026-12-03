@@ -430,7 +430,7 @@ pub extern "system" fn Java_com_example_engine_QuantumNativeBridge_nativeLaunchA
                 &pm,
                 "getLaunchIntentForPackage",
                 "(Ljava/lang/String;)Landroid/content/Intent;",
-                &[JValue::Object(&package_name)],
+                &[JValue::Object(package_name.as_ref())],
             )?
             .l()?;
         if launch_intent.is_null() {
