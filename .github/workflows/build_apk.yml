@@ -58,8 +58,10 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools build-tools;36.0.0 platforms;android-36 ndk;27.2.12479018
 
-      - name: Install Android NDK, Platform 36.1 & Build Tools
+      - name: Configure Android SDK/NDK Env & Platform 36.1
         shell: bash
         run: |
           set -euo pipefail
@@ -71,13 +73,6 @@ jobs:
           set +o pipefail
           yes | sdkmanager --licenses >/dev/null 2>&1 || true
           set -o pipefail
-
-          # Install NDK, Build Tools, Platform Tools, and API 36 / 36.1
-          sdkmanager --install \
-            "platform-tools" \
-            "build-tools;${BUILD_TOOLS_VERSION}" \
-            "ndk;${NDK_VERSION}" \
-            "platforms;android-36"
 
           # Install Android 36.1 minor API platform if available in channel
           sdkmanager --install "platforms;android-36.1" || echo "android-36.1 fallback to android-36"
