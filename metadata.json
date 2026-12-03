@@ -1,0 +1,6 @@
+{
+  "name": "QuantumCore",
+  "description": "Multi-core Rust/JNI Quantum Physics Engine, Deep Hardware & GPU Telemetry Profiler, and Android App & APK Testing Launcher.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
