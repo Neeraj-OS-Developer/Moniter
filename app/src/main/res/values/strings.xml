@@ -89,4 +89,20 @@
     <string name="sandbox_empty_title">No matching packages</string>
     <string name="sandbox_empty_desc">Adjust your package search or restriction filter to inspect apps.</string>
     <string name="sandbox_expand_cd">Toggle restriction controls</string>
+    <string name="sandbox_tab_profiles">Restriction Profiles</string>
+    <string name="sandbox_tab_security_report">Security Report</string>
+    <string name="report_overview_title">Permission Restriction Audit</string>
+    <string name="report_metric_restricted">Restricted</string>
+    <string name="report_metric_exposed">Exposed</string>
+    <string name="report_metric_os_denied">OS Denied</string>
+    <string name="report_filter_all">All Apps</string>
+    <string name="report_filter_restricted">Restricted</string>
+    <string name="report_filter_exposed">Exposed</string>
+    <string name="report_lock_all_exposed">Lock Exposed Perms</string>
+    <string name="report_no_permissions">No manifest permissions requested</string>
+    <string name="report_show_more">Show all %1$d permissions</string>
+    <string name="report_show_less">Show fewer</string>
+    <string name="report_legend_restricted">Sandbox Restricted</string>
+    <string name="report_legend_exposed">Granted / Exposed</string>
+    <string name="report_legend_denied">OS Denied</string>
 </resources>

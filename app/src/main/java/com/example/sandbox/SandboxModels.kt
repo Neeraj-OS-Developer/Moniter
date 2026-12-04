@@ -112,3 +112,162 @@ data class SandboxEnvironmentStatus(
             else -> "POLICY STAGING • DPM READY"
         }
 }
+
+enum class SandboxViewMode {
+    PROFILES,
+    SECURITY_REPORT
+}
+
+enum class SecurityReportFilter {
+    ALL,
+    RESTRICTED_ONLY,
+    EXPOSED_ONLY
+}
+
+enum class PermissionCategory(val tag: String) {
+    NETWORK("NET"),
+    BACKGROUND("BG"),
+    SENSORS("SENS"),
+    CLIPBOARD_IPC("IPC"),
+    GENERAL("GEN")
+}
+
+enum class PermissionAuditStatus {
+    RESTRICTED_BY_SANDBOX,
+    OS_DENIED,
+    GRANTED_EXPOSED
+}
+
+enum class PackageRiskLevel(val label: String) {
+    SECURED("SECURED"),
+    MODERATE("MODERATE"),
+    EXPOSED("EXPOSED")
+}
+
+data class AuditedPermission(
+    val permissionName: String,
+    val shortName: String,
+    val category: PermissionCategory,
+    val status: PermissionAuditStatus,
+    val enforcedByRule: String? = null
+)
+
+data class PackageSecurityReport(
+    val packageName: String,
+    val appName: String,
+    val policy: SandboxRestrictionPolicy,
+    val auditedPermissions: List<AuditedPermission>,
+    val restrictedCount: Int,
+    val osDeniedCount: Int,
+    val exposedGrantedCount: Int,
+    val riskLevel: PackageRiskLevel
+) {
+    val totalPermissions: Int get() = auditedPermissions.size
+    val coverageFraction: Float
+        get() = if (totalPermissions == 0) {
+            1f
+        } else {
+            ((restrictedCount + osDeniedCount).toFloat() / totalPermissions.toFloat()).coerceIn(0f, 1f)
+        }
+}
+
+object SandboxSecurityAuditor {
+
+    fun classifyPermission(permissionName: String): PermissionCategory {
+        val upper = permissionName.uppercase()
+        return when {
+            upper.contains("INTERNET") ||
+                upper.contains("NETWORK") ||
+                upper.contains("WIFI") ||
+                upper.contains("BLUETOOTH") ||
+                upper.contains("NFC") ||
+                upper.contains("NEARBY_") -> PermissionCategory.NETWORK
+
+            upper.contains("WAKE_LOCK") ||
+                upper.contains("BOOT_COMPLETED") ||
+                upper.contains("FOREGROUND_SERVICE") ||
+                upper.contains("ALARM") ||
+                upper.contains("BATTERY") ||
+                upper.contains("POST_NOTIFICATIONS") ||
+                upper.contains("BACKGROUND") -> PermissionCategory.BACKGROUND
+
+            upper.contains("CAMERA") ||
+                upper.contains("AUDIO") ||
+                upper.contains("LOCATION") ||
+                upper.contains("SENSOR") ||
+                upper.contains("ACTIVITY_RECOGNITION") ||
+                upper.contains("BIOMETRIC") -> PermissionCategory.SENSORS
+
+            upper.contains("QUERY_ALL_PACKAGES") ||
+                upper.contains("SYSTEM_ALERT_WINDOW") ||
+                upper.contains("USAGE_STATS") ||
+                upper.contains("CLIPBOARD") ||
+                upper.contains("READ_LOGS") ||
+                upper.contains("BIND_") ||
+                upper.contains("INSTALL_PACKAGES") -> PermissionCategory.CLIPBOARD_IPC
+
+            else -> PermissionCategory.GENERAL
+        }
+    }
+
+    fun evaluate(
+        app: com.example.engine.InstalledAppInfo,
+        policy: SandboxRestrictionPolicy
+    ): PackageSecurityReport {
+        val audited = app.requestedPermissions.map { perm ->
+            val category = classifyPermission(perm.permissionName)
+            val enforcedRule = when (category) {
+                PermissionCategory.NETWORK -> if (policy.networkIsolated) "Network Isolation" else null
+                PermissionCategory.BACKGROUND -> if (policy.backgroundRestricted) "Background Cap" else null
+                PermissionCategory.SENSORS -> if (policy.sensorsBlocked) "Sensor Guard" else null
+                PermissionCategory.CLIPBOARD_IPC -> if (policy.clipboardProtected) "IPC Guard" else null
+                PermissionCategory.GENERAL -> null
+            }
+            val status = when {
+                enforcedRule != null -> PermissionAuditStatus.RESTRICTED_BY_SANDBOX
+                !perm.isGrantedByOs -> PermissionAuditStatus.OS_DENIED
+                else -> PermissionAuditStatus.GRANTED_EXPOSED
+            }
+            AuditedPermission(
+                permissionName = perm.permissionName,
+                shortName = perm.shortName,
+                category = category,
+                status = status,
+                enforcedByRule = enforcedRule
+            )
+        }.sortedWith(
+            compareBy<AuditedPermission> {
+                when (it.status) {
+                    PermissionAuditStatus.RESTRICTED_BY_SANDBOX -> 0
+                    PermissionAuditStatus.GRANTED_EXPOSED -> 1
+                    PermissionAuditStatus.OS_DENIED -> 2
+                }
+            }.thenBy { it.shortName }
+        )
+
+        val restrictedCount = audited.count { it.status == PermissionAuditStatus.RESTRICTED_BY_SANDBOX }
+        val osDeniedCount = audited.count { it.status == PermissionAuditStatus.OS_DENIED }
+        val exposedGrantedCount = audited.count { it.status == PermissionAuditStatus.GRANTED_EXPOSED }
+
+        val sensitiveExposed = audited.count {
+            it.status == PermissionAuditStatus.GRANTED_EXPOSED && it.category != PermissionCategory.GENERAL
+        }
+
+        val riskLevel = when {
+            sensitiveExposed == 0 -> PackageRiskLevel.SECURED
+            sensitiveExposed <= 2 || restrictedCount > 0 -> PackageRiskLevel.MODERATE
+            else -> PackageRiskLevel.EXPOSED
+        }
+
+        return PackageSecurityReport(
+            packageName = app.packageName,
+            appName = app.appName,
+            policy = policy,
+            auditedPermissions = audited,
+            restrictedCount = restrictedCount,
+            osDeniedCount = osDeniedCount,
+            exposedGrantedCount = exposedGrantedCount,
+            riskLevel = riskLevel
+        )
+    }
+}

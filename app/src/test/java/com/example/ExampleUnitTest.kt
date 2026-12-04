@@ -75,4 +75,29 @@ class ExampleUnitTest {
       com.example.sandbox.SandboxRestrictionPolicy.decodeFromBitmask(custom.encodeToBitmask())
     )
   }
+
+  @Test
+  fun securityAuditor_classifiesAndRestrictsPermissions() {
+    val sampleApp = com.example.engine.InstalledAppInfo(
+      appName = "Sample",
+      packageName = "com.test.sample",
+      versionName = "1.0",
+      isSystemApp = false,
+      icon = null,
+      requestedPermissions = listOf(
+        com.example.engine.AppPermissionInfo("android.permission.INTERNET", "INTERNET", true),
+        com.example.engine.AppPermissionInfo("android.permission.CAMERA", "CAMERA", true),
+        com.example.engine.AppPermissionInfo("android.permission.WAKE_LOCK", "WAKE_LOCK", false)
+      )
+    )
+    val policy = com.example.sandbox.SandboxRestrictionPolicy(
+      networkIsolated = true,
+      sensorsBlocked = false
+    )
+    val report = com.example.sandbox.SandboxSecurityAuditor.evaluate(sampleApp, policy)
+    assertEquals(1, report.restrictedCount)
+    assertEquals(1, report.exposedGrantedCount)
+    assertEquals(1, report.osDeniedCount)
+    assertEquals(com.example.sandbox.PackageRiskLevel.MODERATE, report.riskLevel)
+  }
 }

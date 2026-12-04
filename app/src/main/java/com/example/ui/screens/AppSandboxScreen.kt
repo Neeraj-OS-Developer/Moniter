@@ -82,10 +82,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.engine.InstalledAppInfo
+import com.example.sandbox.PermissionCategory
 import com.example.sandbox.SandboxEnvironmentStatus
 import com.example.sandbox.SandboxFilterMode
 import com.example.sandbox.SandboxPreset
 import com.example.sandbox.SandboxRestrictionPolicy
+import com.example.sandbox.SandboxSecurityAuditor
+import com.example.sandbox.SandboxViewMode
+import com.example.sandbox.SecurityReportFilter
 import com.example.ui.QuantumDashboardUiState
 import com.example.ui.components.SegmentedTelemetryBar
 import com.example.ui.theme.LocalQuantumColors
@@ -107,6 +111,8 @@ fun AppSandboxScreen(
     val cs = MaterialTheme.colorScheme
     val ext = LocalQuantumColors.current
     var expandedPackage by rememberSaveable { mutableStateOf<String?>(null) }
+    var viewMode by rememberSaveable { mutableStateOf(SandboxViewMode.PROFILES) }
+    var reportFilter by rememberSaveable { mutableStateOf(SecurityReportFilter.ALL) }
 
     val restrictedCount = remember(uiState.sandboxPolicies) {
         uiState.sandboxPolicies.values.count { it.isRestricted }
@@ -116,6 +122,29 @@ fun AppSandboxScreen(
     }
     val totalActiveRules = remember(uiState.sandboxPolicies) {
         uiState.sandboxPolicies.values.sumOf { it.activeRuleCount }
+    }
+
+    val allSecurityReports = remember(uiState.installedApps, uiState.sandboxPolicies) {
+        uiState.installedApps.map { app ->
+            val policy = uiState.sandboxPolicies[app.packageName]
+                ?: SandboxRestrictionPolicy.UNRESTRICTED_POLICY
+            SandboxSecurityAuditor.evaluate(app, policy)
+        }
+    }
+
+    val filteredReports = remember(allSecurityReports, uiState.sandboxSearchQuery, reportFilter) {
+        val query = uiState.sandboxSearchQuery.trim().lowercase(Locale.US)
+        allSecurityReports.filter { report ->
+            val filterMatches = when (reportFilter) {
+                SecurityReportFilter.ALL -> true
+                SecurityReportFilter.RESTRICTED_ONLY -> report.restrictedCount > 0
+                SecurityReportFilter.EXPOSED_ONLY -> report.exposedGrantedCount > 0
+            }
+            val queryMatches = query.isEmpty() ||
+                report.appName.lowercase(Locale.US).contains(query) ||
+                report.packageName.lowercase(Locale.US).contains(query)
+            filterMatches && queryMatches
+        }
     }
 
     val filteredPackages = remember(
@@ -183,14 +212,68 @@ fun AppSandboxScreen(
                 }
             }
 
-            item(key = "sandbox_overview") {
-                SandboxOverviewCard(
-                    environment = uiState.sandboxEnvironment,
-                    totalPackages = uiState.installedApps.size,
-                    restrictedPackages = restrictedCount,
-                    totalActiveRules = totalActiveRules,
-                    onResetAll = onResetAllPolicies
-                )
+            item(key = "sandbox_mode_switcher") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = viewMode == SandboxViewMode.PROFILES,
+                        onClick = { viewMode = SandboxViewMode.PROFILES },
+                        label = {
+                            Text(
+                                text = stringResource(R.string.sandbox_tab_profiles),
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = cs.primaryContainer,
+                            selectedLabelColor = cs.primary,
+                            containerColor = cs.surface,
+                            labelColor = cs.onSurfaceVariant
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("sandbox_mode_profiles")
+                    )
+                    FilterChip(
+                        selected = viewMode == SandboxViewMode.SECURITY_REPORT,
+                        onClick = { viewMode = SandboxViewMode.SECURITY_REPORT },
+                        label = {
+                            Text(
+                                text = stringResource(R.string.sandbox_tab_security_report),
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = cs.secondaryContainer,
+                            selectedLabelColor = cs.onSecondaryContainer,
+                            containerColor = cs.surface,
+                            labelColor = cs.onSurfaceVariant
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("sandbox_mode_security_report")
+                    )
+                }
+            }
+
+            if (viewMode == SandboxViewMode.PROFILES) {
+                item(key = "sandbox_overview") {
+                    SandboxOverviewCard(
+                        environment = uiState.sandboxEnvironment,
+                        totalPackages = uiState.installedApps.size,
+                        restrictedPackages = restrictedCount,
+                        totalActiveRules = totalActiveRules,
+                        onResetAll = onResetAllPolicies
+                    )
+                }
+            } else {
+                item(key = "security_report_overview") {
+                    SecurityReportOverviewCard(reports = allSecurityReports)
+                }
             }
 
             item(key = "sandbox_search_filter") {
@@ -230,39 +313,49 @@ fun AppSandboxScreen(
                             .testTag("sandbox_search_input")
                     )
 
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        item {
-                            SandboxFilterChip(
-                                label = "${stringResource(R.string.sandbox_filter_all)} (${uiState.installedApps.size})",
-                                selected = uiState.sandboxFilterMode == SandboxFilterMode.ALL,
-                                onClick = { onFilterModeChange(SandboxFilterMode.ALL) },
-                                tag = "sandbox_filter_all"
-                            )
+                    if (viewMode == SandboxViewMode.PROFILES) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            item {
+                                SandboxFilterChip(
+                                    label = "${stringResource(R.string.sandbox_filter_all)} (${uiState.installedApps.size})",
+                                    selected = uiState.sandboxFilterMode == SandboxFilterMode.ALL,
+                                    onClick = { onFilterModeChange(SandboxFilterMode.ALL) },
+                                    tag = "sandbox_filter_all"
+                                )
+                            }
+                            item {
+                                SandboxFilterChip(
+                                    label = "${stringResource(R.string.sandbox_filter_sandboxed)} ($restrictedCount)",
+                                    selected = uiState.sandboxFilterMode == SandboxFilterMode.SANDBOXED,
+                                    onClick = { onFilterModeChange(SandboxFilterMode.SANDBOXED) },
+                                    tag = "sandbox_filter_sandboxed"
+                                )
+                            }
+                            item {
+                                SandboxFilterChip(
+                                    label = "${stringResource(R.string.sandbox_filter_strict)} ($strictCount)",
+                                    selected = uiState.sandboxFilterMode == SandboxFilterMode.STRICT,
+                                    onClick = { onFilterModeChange(SandboxFilterMode.STRICT) },
+                                    tag = "sandbox_filter_strict"
+                                )
+                            }
+                            item {
+                                SandboxFilterChip(
+                                    label = stringResource(R.string.sandbox_filter_unrestricted),
+                                    selected = uiState.sandboxFilterMode == SandboxFilterMode.UNRESTRICTED,
+                                    onClick = { onFilterModeChange(SandboxFilterMode.UNRESTRICTED) },
+                                    tag = "sandbox_filter_unrestricted"
+                                )
+                            }
                         }
-                        item {
-                            SandboxFilterChip(
-                                label = "${stringResource(R.string.sandbox_filter_sandboxed)} ($restrictedCount)",
-                                selected = uiState.sandboxFilterMode == SandboxFilterMode.SANDBOXED,
-                                onClick = { onFilterModeChange(SandboxFilterMode.SANDBOXED) },
-                                tag = "sandbox_filter_sandboxed"
-                            )
-                        }
-                        item {
-                            SandboxFilterChip(
-                                label = "${stringResource(R.string.sandbox_filter_strict)} ($strictCount)",
-                                selected = uiState.sandboxFilterMode == SandboxFilterMode.STRICT,
-                                onClick = { onFilterModeChange(SandboxFilterMode.STRICT) },
-                                tag = "sandbox_filter_strict"
-                            )
-                        }
-                        item {
-                            SandboxFilterChip(
-                                label = stringResource(R.string.sandbox_filter_unrestricted),
-                                selected = uiState.sandboxFilterMode == SandboxFilterMode.UNRESTRICTED,
-                                onClick = { onFilterModeChange(SandboxFilterMode.UNRESTRICTED) },
-                                tag = "sandbox_filter_unrestricted"
-                            )
-                        }
+                    } else {
+                        SecurityReportFilterBar(
+                            selectedFilter = reportFilter,
+                            totalCount = allSecurityReports.size,
+                            restrictedAppsCount = allSecurityReports.count { it.restrictedCount > 0 },
+                            exposedAppsCount = allSecurityReports.count { it.exposedGrantedCount > 0 },
+                            onSelectFilter = { reportFilter = it }
+                        )
                     }
                 }
             }
@@ -278,56 +371,123 @@ fun AppSandboxScreen(
                         CircularProgressIndicator(color = cs.primary)
                     }
                 }
-            } else if (filteredPackages.isEmpty()) {
-                item(key = "sandbox_empty") {
-                    CyberPanelCard {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 18.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Security,
-                                contentDescription = null,
-                                tint = cs.onSurfaceVariant,
-                                modifier = Modifier.size(36.dp)
-                            )
-                            Text(
-                                text = stringResource(R.string.sandbox_empty_title),
-                                style = MaterialTheme.typography.titleMedium,
-                                color = cs.onSurface
-                            )
-                            Text(
-                                text = stringResource(R.string.sandbox_empty_desc),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = cs.onSurfaceVariant
-                            )
+            } else if (viewMode == SandboxViewMode.PROFILES) {
+                if (filteredPackages.isEmpty()) {
+                    item(key = "sandbox_empty") {
+                        CyberPanelCard {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 18.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Security,
+                                    contentDescription = null,
+                                    tint = cs.onSurfaceVariant,
+                                    modifier = Modifier.size(36.dp)
+                                )
+                                Text(
+                                    text = stringResource(R.string.sandbox_empty_title),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = cs.onSurface
+                                )
+                                Text(
+                                    text = stringResource(R.string.sandbox_empty_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = cs.onSurfaceVariant
+                                )
+                            }
                         }
+                    }
+                } else {
+                    items(
+                        items = filteredPackages,
+                        key = { "sandbox_${it.packageName}" }
+                    ) { app ->
+                        val policy = uiState.sandboxPolicies[app.packageName]
+                            ?: SandboxRestrictionPolicy.UNRESTRICTED_POLICY
+                        val isExpanded = expandedPackage == app.packageName
+
+                        SandboxPackageCard(
+                            app = app,
+                            policy = policy,
+                            expanded = isExpanded,
+                            onToggleExpanded = {
+                                expandedPackage = if (isExpanded) null else app.packageName
+                            },
+                            onApplyPreset = { preset -> onApplyPreset(app.packageName, preset) },
+                            onUpdateRule = { transform -> onUpdateRule(app.packageName, transform) },
+                            onOpenSystemAppSettings = { onOpenSystemAppSettings(app.packageName) },
+                            onLaunchProfiled = { onLaunchProfiled(app.appName, app.packageName) }
+                        )
                     }
                 }
             } else {
-                items(
-                    items = filteredPackages,
-                    key = { "sandbox_${it.packageName}" }
-                ) { app ->
-                    val policy = uiState.sandboxPolicies[app.packageName]
-                        ?: SandboxRestrictionPolicy.UNRESTRICTED_POLICY
-                    val isExpanded = expandedPackage == app.packageName
-
-                    SandboxPackageCard(
-                        app = app,
-                        policy = policy,
-                        expanded = isExpanded,
-                        onToggleExpanded = {
-                            expandedPackage = if (isExpanded) null else app.packageName
-                        },
-                        onApplyPreset = { preset -> onApplyPreset(app.packageName, preset) },
-                        onUpdateRule = { transform -> onUpdateRule(app.packageName, transform) },
-                        onOpenSystemAppSettings = { onOpenSystemAppSettings(app.packageName) },
-                        onLaunchProfiled = { onLaunchProfiled(app.appName, app.packageName) }
-                    )
+                if (filteredReports.isEmpty()) {
+                    item(key = "report_empty") {
+                        CyberPanelCard {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 18.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Security,
+                                    contentDescription = null,
+                                    tint = cs.onSurfaceVariant,
+                                    modifier = Modifier.size(36.dp)
+                                )
+                                Text(
+                                    text = stringResource(R.string.sandbox_empty_title),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = cs.onSurface
+                                )
+                                Text(
+                                    text = stringResource(R.string.sandbox_empty_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = cs.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    items(
+                        items = filteredReports,
+                        key = { "report_${it.packageName}" }
+                    ) { report ->
+                        PackageSecurityReportCard(
+                            report = report,
+                            onToggleCategoryRestriction = { category ->
+                                onUpdateRule(report.packageName) { p ->
+                                    when (category) {
+                                        PermissionCategory.NETWORK -> p.copy(networkIsolated = !p.networkIsolated)
+                                        PermissionCategory.BACKGROUND -> p.copy(backgroundRestricted = !p.backgroundRestricted)
+                                        PermissionCategory.SENSORS -> p.copy(sensorsBlocked = !p.sensorsBlocked)
+                                        PermissionCategory.CLIPBOARD_IPC -> p.copy(clipboardProtected = !p.clipboardProtected)
+                                        PermissionCategory.GENERAL -> p
+                                    }
+                                }
+                            },
+                            onLockAllExposedForPackage = {
+                                onUpdateRule(report.packageName) { p ->
+                                    val cats = report.auditedPermissions
+                                        .filter { it.status == com.example.sandbox.PermissionAuditStatus.GRANTED_EXPOSED }
+                                        .map { it.category }
+                                        .toSet()
+                                    p.copy(
+                                        networkIsolated = p.networkIsolated || (PermissionCategory.NETWORK in cats),
+                                        backgroundRestricted = p.backgroundRestricted || (PermissionCategory.BACKGROUND in cats),
+                                        sensorsBlocked = p.sensorsBlocked || (PermissionCategory.SENSORS in cats),
+                                        clipboardProtected = p.clipboardProtected || (PermissionCategory.CLIPBOARD_IPC in cats)
+                                    )
+                                }
+                            }
+                        )
+                    }
                 }
             }
 

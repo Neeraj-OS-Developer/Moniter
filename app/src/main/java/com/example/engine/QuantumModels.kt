@@ -107,6 +107,12 @@ data class HardwareSnapshot(
     val architectureAbi: String = "unknown"
 )
 
+data class AppPermissionInfo(
+    val permissionName: String,
+    val shortName: String,
+    val isGrantedByOs: Boolean
+)
+
 data class InstalledAppInfo(
     val appName: String,
     val packageName: String,
@@ -114,7 +120,8 @@ data class InstalledAppInfo(
     val isSystemApp: Boolean,
     val icon: Drawable?,
     val uid: Int = 0,
-    val targetSdk: Int = 0
+    val targetSdk: Int = 0,
+    val requestedPermissions: List<AppPermissionInfo> = emptyList()
 )
 
 data class LaunchBenchmarkRecord(

@@ -50,10 +50,13 @@ class AppSandboxManager(
             val icon = runCatching { info.loadIcon(pm) }.getOrNull()
             val pkgInfo = runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    pm.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(0L))
+                    pm.getPackageInfo(
+                        pkg,
+                        PackageManager.PackageInfoFlags.of(PackageManager.GET_PERMISSIONS.toLong())
+                    )
                 } else {
                     @Suppress("DEPRECATION")
-                    pm.getPackageInfo(pkg, 0)
+                    pm.getPackageInfo(pkg, PackageManager.GET_PERMISSIONS)
                 }
             }.getOrNull()
 
@@ -61,6 +64,19 @@ class AppSandboxManager(
             val flags = appInfo?.flags ?: 0
             val isSystem = (flags and ApplicationInfo.FLAG_SYSTEM) != 0
             val version = pkgInfo?.versionName ?: "1.0"
+
+            val rawPerms = pkgInfo?.requestedPermissions ?: emptyArray()
+            val rawFlags = pkgInfo?.requestedPermissionsFlags ?: IntArray(0)
+            val permissions = rawPerms.mapIndexed { idx, permName ->
+                val granted = idx < rawFlags.size &&
+                    (rawFlags[idx] and android.content.pm.PackageInfo.REQUESTED_PERMISSION_GRANTED) != 0
+                val shortLabel = permName.substringAfterLast('.')
+                com.example.engine.AppPermissionInfo(
+                    permissionName = permName,
+                    shortName = shortLabel,
+                    isGrantedByOs = granted
+                )
+            }
 
             apps.add(
                 InstalledAppInfo(
@@ -70,7 +86,8 @@ class AppSandboxManager(
                     isSystemApp = isSystem,
                     icon = icon,
                     uid = appInfo?.uid ?: 0,
-                    targetSdk = appInfo?.targetSdkVersion ?: 0
+                    targetSdk = appInfo?.targetSdkVersion ?: 0,
+                    requestedPermissions = permissions
                 )
             )
         }
